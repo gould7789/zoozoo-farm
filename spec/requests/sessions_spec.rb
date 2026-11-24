@@ -106,6 +106,21 @@ RSpec.describe "Sessions", type: :request do
       expect(session[:user_id]).to eq(other_user.id)
     end
 
+    # 이메일마다 버킷이 따로라, 이메일을 바꿔가며 두드리면 위 제한에 한 번도 안 걸린 채
+    # 매 요청이 bcrypt 200ms 를 먹는다. 스레드가 3개뿐이라 앱 전체가 멈춘다.
+    # 전역 제한이 그 경로를 막는다 — 판단은 notes/auth.md
+    it "이메일을 바꿔가며 두드려도 전역 상한에서 막힌다" do
+      60.times do |i|
+        post login_path, params: { email: "attacker#{i}@example.com", password: "x" }
+      end
+
+      # 61회째는 아직 쓴 적 없는 이메일이어도 막힌다
+      post login_path, params: { email: "fresh@example.com", password: "x" }
+
+      expect(response).to redirect_to(login_path)
+      expect(flash[:alert]).to eq("로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요.")
+    end
+
     # rate_limit 은 `count = store.increment(...)` / `if count && count > to` 로
     # 판정하므로, 스토어가 세지 못하면 예외도 경고도 없이 전부 통과시킨다.
     # 위의 두 예제는 memory_store 전제로 통과해 스토어가 깨진 것을 못 잡는다.
@@ -121,6 +136,43 @@ RSpec.describe "Sessions", type: :request do
         store = ActionController::Base.cache_store
         expect(store.increment("spec:rate-limit-probe", 1, expires_in: 1.minute)).to eq(1)
       end
+    end
+  end
+
+  # 실패 메시지는 두 경우가 같은데 걸리는 시간이 달랐다 — 존재하는 이메일은
+  # bcrypt 가 돌아 ~205ms, 없는 이메일은 user 가 nil 이라 건너뛰어 ~0.5ms.
+  # 400배라 응답 시간만으로 계정이 실재하는지 알 수 있었다.
+  # rate_limit 의 by: 가 이메일이라 이 탐색에는 제한이 한 번도 안 걸린다.
+  # 판단은 .claude/rules/notes/auth.md
+  describe "계정 존재가 응답 시간으로 새지 않는다" do
+    # 시간을 재지 않는 이유 — test 는 ActiveModel::SecurePassword.min_cost 라
+    # cost 4(0.9ms)로 돌아 차이가 노이즈에 묻힌다. 시간을 재면 눈금이 틀린 것이다.
+    # 「bcrypt 가 돌았는가」를 센다. 실제 시간 검증은 개발 환경에서 사람이 한다
+    # 상수를 미리 깨운다. DUMMY_DIGEST 는 BCrypt::Password.create 로 만들어지고
+    # create 가 내부에서 Password.new 를 부른다(bcrypt/password.rb:46). test 는
+    # eager_load 를 안 하므로, 예제 안에서 오토로드되면 그 1회가 기대를 채워
+    # 컨트롤러가 더미를 안 돌려도 통과한다 — 코드 리뷰에서 걸렸다
+    before { SessionsController::DUMMY_DIGEST }
+
+    it "없는 이메일에도 bcrypt 를 돌린다" do
+      expect(BCrypt::Password).to receive(:new).at_least(:once).and_call_original
+
+      post login_path, params: { email: "nobody@example.com", password: "whatever" }
+
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+
+    it "존재하는 이메일일 때와 같은 횟수로 돈다" do
+      user = create(:user, password: "password123")
+
+      counts = [ user.email, "nobody@example.com" ].map do |email|
+        n = 0
+        allow(BCrypt::Password).to receive(:new).and_wrap_original { |m, *a| n += 1; m.call(*a) }
+        post login_path, params: { email: email, password: "wrongpassword" }
+        n
+      end
+
+      expect(counts.first).to eq(counts.last)
     end
   end
 

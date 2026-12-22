@@ -23,6 +23,26 @@ by: -> { params[:email].to_s.downcase.strip }
 
 대소문자와 앞뒤 공백을 정규화하는 이유는, 안 하면 `Admin@…` 과 `admin@…` 이 서로 다른 칸을 써서 **제한을 10번씩 더 받을 수 있기** 때문이다.
 
+### `params[:email]` 은 문자열이라는 보장이 없다
+
+`find_by(email: params[:email])` 로 두면 **제한이 통째로 우회된다.**
+
+```
+POST /login  email[]=victim@zoo.kr&email[]=nonce1@x.kr
+             email[]=victim@zoo.kr&email[]=nonce2@x.kr   ← 요청마다 바꾼다
+```
+
+| | |
+| --- | --- |
+| `find_by` | 배열을 `IN (...)` 으로 바꿔 **피해자를 그대로 찾는다** |
+| `by:` 의 키 | 배열 전체를 문자열화하므로 **요청마다 새 버킷** |
+
+실측으로 42회째에 로그인이 성공했다. 중첩 해시(`email[foo]=x`)를 넣으면
+`TypeError: can't cast ActionController::Parameters` 로 **비로그인 엔드포인트가 500** 을 낸다.
+
+**`params[:email].to_s` 하나로 둘 다 닫힌다.** 배열과 해시 모두 매칭되지 않는
+문자열이 되고, 캐스팅 예외도 사라진다.
+
 ### IP 기준 2차 제한을 검토하고 기각했다
 
 이메일 기준은 **이메일을 바꿔가며 두드리는 것**을 못 막는다. 버킷이 이메일마다 따로

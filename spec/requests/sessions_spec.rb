@@ -24,6 +24,14 @@ RSpec.describe "Sessions", type: :request do
     end
 
     context "틀린 비밀번호" do
+      # 로그인 화면은 카드 안에 에러를 직접 그린다(폼 옆이라야 읽힌다).
+      # 레이아웃의 토스트까지 뜨면 같은 문장이 두 번 나온다
+      it "실패 메시지가 한 번만 나온다" do
+        post login_path, params: { email: user.email, password: "wrong" }
+
+        expect(response.body.scan("이메일 또는 비밀번호가 올바르지 않습니다").size).to eq(1)
+      end
+
       it "로그인 화면으로 돌아간다" do
         post login_path, params: { email: user.email, password: "wrongpassword" }
         expect(response).to have_http_status(:unprocessable_content)
@@ -54,6 +62,15 @@ RSpec.describe "Sessions", type: :request do
     it "로그아웃 뒤에는 로그인 화면으로 보낸다" do
       delete logout_path
       expect(response).to redirect_to(login_path)
+    end
+
+    # 로그인 화면은 alert 토스트를 끈다(카드 안에 직접 그리므로). notice 까지 끄면
+    # 로그아웃 알림이 사라진다 — 실제로 한 번 그렇게 만들었다가 실측으로 잡았다
+    it "로그아웃 알림이 로그인 화면에서 보인다" do
+      delete logout_path
+      follow_redirect!
+
+      expect(response.body.scan("로그아웃했습니다").size).to eq(1)
     end
 
     it "세션의 user_id 를 지운다" do
@@ -104,6 +121,26 @@ RSpec.describe "Sessions", type: :request do
 
       expect(response).to redirect_to(root_path)
       expect(session[:user_id]).to eq(other_user.id)
+    end
+
+    # params[:email] 은 문자열이라는 보장이 없다. 배열을 넘기면
+    # find_by 가 IN (...) 으로 바뀌어 피해자를 그대로 찾아내는데,
+    # rate limit 의 by: 는 배열 전체를 문자열화하므로 요청마다 다른 버킷이 된다.
+    # 즉 이메일 기준 제한이 통째로 우회된다 (실측: 42회째 로그인 성공)
+    it "배열로 넘긴 이메일로는 로그인되지 않는다" do
+      user = create(:user, password: "password123")
+
+      post login_path, params: { email: [ user.email, "nonce@x.kr" ], password: "password123" }
+
+      expect(session[:user_id]).to be_nil
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+
+    # 중첩 파라미터는 find_by 에서 TypeError 가 되어 비로그인 엔드포인트가 500 을 낸다
+    it "중첩 파라미터로 넘긴 이메일이 500 을 내지 않는다" do
+      post login_path, params: { email: { foo: "x" }, password: "y" }
+
+      expect(response).to have_http_status(:unprocessable_content)
     end
 
     # 이메일마다 버킷이 따로라, 이메일을 바꿔가며 두드리면 위 제한에 한 번도 안 걸린 채

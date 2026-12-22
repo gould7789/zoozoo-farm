@@ -31,7 +31,8 @@ class SessionsController < ApplicationController
   end
 
   def create
-    user = User.active.find_by(email: params[:email])
+    # to_s 가 필요하다. params[:email] 은 문자열이라는 보장이 없고, 배열이면 find_by 가 IN (...) 으로 바뀌어 피해자를 찾아내는데 rate limit 의 키는 요청마다 달라져 제한이 통째로 우회된다. 중첩 해시면 TypeError 로 500 이 된다
+    user = User.active.find_by(email: params[:email].to_s)
 
     # user&.authenticate 로 쓰면 nil 일 때 bcrypt 를 건너뛴다 — 그 시간차가 단서가 된다
     authenticated =

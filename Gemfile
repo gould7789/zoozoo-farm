@@ -45,7 +45,7 @@ gem "kamal", require: false
 gem "thruster", require: false
 
 # Use Active Storage variants [https://guides.rubyonrails.org/active_storage_overview.html#transforming-images]
-gem "image_processing", "~> 2.2"
+gem "image_processing", "~> 2.3"
 # image_processing 2.0 이 ruby-vips 를 런타임 의존에서 빼서 직접 적어준다.
 # 없으면 Active Storage 초기화가 LoadError 로 떨어진다 (docs/oss-candidates.md).
 gem "ruby-vips", "~> 2.3", require: false
